@@ -290,6 +290,7 @@ let pracKbMode = "inscript";
 let pracHlMode = localStorage.getItem("tg-prac-hl") || localStorage.getItem("tg-hl") || "on";
 let pracWordsData = [];
 let pracBackspaceCount = 0;
+let lastPracStats = null;
 
 /* ── DOM References ── */
 const pracPassageEl = document.getElementById("pracPassage");
@@ -738,35 +739,225 @@ function pracCompare() {
   return { aligned, unattempted, bestI };
 }
 
-/* ── Live Stats Calculation ── */
-function pracUpdateStats() {
-  const { aligned } = pracCompare();
-  const elMin = pracElapsedMin();
-  let correctCount = 0;
-  let errorCount = 0;
-  let totalChars = 0;
+/* ── Practice Drill Error Analysis & Review Stats ── */
+function pracCalcReviewStats() {
+  if (!pracInputEl) return null;
+  const typedTokens = (typeof getTypedTokens === "function")
+    ? getTypedTokens(pracInputEl.value, pracFinished)
+    : [];
+  const targetWords = pracWordsData.map(w => w.text);
 
-  aligned.forEach(it => {
-    if (it.isCurrent) return;
-    if (it.target === it.typed) {
-      correctCount++;
-      totalChars += (it.target ? it.target.length + 1 : 0);
-    } else if (it.typed) {
-      errorCount++;
-      totalChars += (it.typed.length + 1);
+  if (typedTokens.length === 0) {
+    return {
+      okWords: 0,
+      fullMistakes: 0,
+      halfMistakes: 0,
+      omissionsCount: 0,
+      totalMistakes: 0,
+      pureWords: 0,
+      attempted: 0,
+      reviewItems: [],
+      unattemptedItems: pracWordsData.map((w, idx) => ({
+        index: idx + 1,
+        targetWord: w.text,
+        typedWord: "—",
+        status: "skip",
+        category: "Unattempted / छूटा हुआ शब्द",
+        reason: "यह शब्द टाइप नहीं हो पाया (Not attempted within time).",
+        penalty: 0
+      })),
+      grossSpeed: 0,
+      netSpeed: 0,
+      acc: 0,
+      elMin: pracElapsedMin(),
+      lang: pracLang
+    };
+  }
+
+  const { aligned, unattempted, bestI } = (typeof alignWordsPrefix === "function")
+    ? alignWordsPrefix(targetWords, typedTokens)
+    : { aligned: [], unattempted: [], bestI: 0 };
+
+  // Pre-detect transpositions in pairs
+  const transposedIndices = new Set();
+  for (let k = 0; k < aligned.length - 1; k++) {
+    const a1 = aligned[k], a2 = aligned[k + 1];
+    if (a1.type === "pair" && a2.type === "pair" && !a1.isCurrent && !a2.isCurrent) {
+      if (a1.typed === a2.target && a2.typed === a1.target && a1.target !== a2.target) {
+        transposedIndices.add(k);
+        transposedIndices.add(k + 1);
+      }
+    }
+  }
+
+  let okWords = 0;
+  let fullMistakes = 0;
+  let halfMistakes = 0;
+  let omissionsCount = 0;
+  let attempted = 0;
+  let totalChars = 0;
+  const reviewItems = [];
+
+  aligned.forEach((item, k) => {
+    if (item.type === "pair") {
+      const targetWord = item.target;
+      const typedWord = item.typed;
+      const isCurrent = item.isCurrent;
+
+      let mistakeType = null; // null (clean match), "half", "full"
+      let category = "Correct / शुद्ध";
+      let reason = "सही शब्द (Word matches target)";
+
+      if (typedWord === targetWord) {
+        mistakeType = null;
+        category = "Correct / शुद्ध";
+        reason = "सही शब्द (Word matches target)";
+      } else if (transposedIndices.has(k)) {
+        mistakeType = "half";
+        category = "Transposition / शब्दों का उलट-पलट";
+        reason = "शब्दों का क्रम बदल गया (Transposed with adjacent word)";
+      } else {
+        const strippedTyped = (typeof stripPunct === "function") ? stripPunct(typedWord) : (typedWord || "").replace(/[\.,!?:;\"'()\-—–/\\“”‘’।]/g, "");
+        const strippedTarget = (typeof stripPunct === "function") ? stripPunct(targetWord) : (targetWord || "").replace(/[\.,!?:;\"'()\-—–/\\“”‘’।]/g, "");
+
+        if (strippedTyped === strippedTarget && strippedTyped.length > 0) {
+          mistakeType = "half";
+          category = "Punctuation / विराम चिह्न";
+          reason = `विराम चिह्न छूटा या गलत लगा (Punctuation mismatch: expected "${targetWord}")`;
+        } else if (pracLang === "english") {
+          if (typedWord.toLowerCase() === targetWord.toLowerCase()) {
+            mistakeType = "half";
+            category = "Capitalisation / छोटा-बड़ा अक्षर";
+            reason = `कैपिटल/स्मॉल अक्षर की अशुद्धि (Case mismatch: expected "${targetWord}")`;
+          } else if (strippedTyped.toLowerCase() === strippedTarget.toLowerCase() && strippedTyped.length > 0) {
+            mistakeType = "half";
+            category = "Punctuation & Case";
+            reason = `विराम चिह्न व केस दोनों में अशुद्धि (Case & punctuation mismatch: expected "${targetWord}")`;
+          } else {
+            mistakeType = "full";
+            category = "Spelling / गलत शब्द";
+            reason = `हिज्जे या शब्द गलत है (Spelling error / wrong word: expected "${targetWord}")`;
+          }
+        } else {
+          mistakeType = "full";
+          category = "Spelling / गलत शब्द";
+          reason = `मात्रा, वर्ण या शब्द गलत है (Spelling error: expected "${targetWord}")`;
+        }
+      }
+
+      if (!isCurrent) {
+        attempted++;
+        if (mistakeType === null) {
+          okWords++;
+          totalChars += (targetWord ? targetWord.length + 1 : 0);
+        } else if (mistakeType === "half") {
+          halfMistakes++;
+          totalChars += (typedWord ? typedWord.length + 1 : 0);
+        } else {
+          fullMistakes++;
+          totalChars += (typedWord ? typedWord.length + 1 : 0);
+        }
+
+        reviewItems.push({
+          index: item.targetIdx + 1,
+          targetWord,
+          typedWord,
+          status: mistakeType === null ? "ok" : mistakeType,
+          category,
+          reason,
+          penalty: mistakeType === null ? 0 : (mistakeType === "half" ? 0.5 : 1.0)
+        });
+      }
+
+    } else if (item.type === "omission") {
+      attempted++;
+      fullMistakes++;
+      omissionsCount++;
+
+      reviewItems.push({
+        index: item.targetIdx + 1,
+        targetWord: item.target,
+        typedWord: "— (छूटा हुआ)",
+        status: "omission",
+        category: "Omission / छूटा हुआ शब्द",
+        reason: `अभ्यास का यह शब्द टाइप करने से छूट गया (Word omitted from drill: expected "${item.target}")`,
+        penalty: 1.0
+      });
+
+    } else if (item.type === "addition") {
+      if (!item.isCurrent) {
+        attempted++;
+        fullMistakes++;
+        totalChars += (item.typed ? item.typed.length + 1 : 0);
+
+        reviewItems.push({
+          index: (bestI > 0 ? bestI : 1),
+          targetWord: "— (अतिरिक्त शब्द)",
+          typedWord: item.typed,
+          status: "full",
+          category: "Addition / अतिरिक्त शब्द",
+          reason: `अभ्यास में न होने वाला अतिरिक्त शब्द टाइप किया गया (Extra word typed: "${item.typed}")`,
+          penalty: 1.0
+        });
+      }
     }
   });
 
-  const attempted = correctCount + errorCount;
-  const grossWpm = (totalChars / 5) / elMin;
-  const netWpm = Math.max(0, (correctCount / elMin));
-  const accuracy = attempted > 0 ? ((correctCount / attempted) * 100) : 100;
+  const unattemptedItems = unattempted.map(u => ({
+    index: u.targetIdx + 1,
+    targetWord: u.target,
+    typedWord: "—",
+    status: "skip",
+    category: "Unattempted / छूटा हुआ शब्द",
+    reason: "समय समाप्त होने के कारण यह शब्द टाइप नहीं हो पाया (Not attempted within time).",
+    penalty: 0
+  }));
 
-  if (pracWpmV) pracWpmV.textContent = pracStarted ? netWpm.toFixed(0) : "0";
-  if (pracAccV) pracAccV.textContent = pracStarted ? accuracy.toFixed(1) + "%" : "0%";
-  if (pracErrV) pracErrV.textContent = `${correctCount} / ${errorCount}`;
+  const elMin = pracElapsedMin();
+  const totalMistakes = fullMistakes + (halfMistakes * 0.5);
+  const pureWords = Math.max(0, attempted - totalMistakes);
+  const grossWpm = elMin > 0 ? ((totalChars / 5) / elMin) : 0;
+  const netWpm = elMin > 0 ? (pureWords / elMin) : 0;
+  const accuracy = attempted > 0 ? ((pureWords / attempted) * 100) : 100;
 
-  return { correctCount, errorCount, attempted, netWpm, grossWpm, accuracy, elMin };
+  return {
+    okWords,
+    fullMistakes,
+    halfMistakes,
+    omissionsCount,
+    totalMistakes,
+    pureWords,
+    attempted,
+    reviewItems,
+    unattemptedItems,
+    grossSpeed: grossWpm,
+    netSpeed: netWpm,
+    acc: accuracy,
+    elMin,
+    lang: pracLang
+  };
+}
+
+/* ── Live Stats Calculation ── */
+function pracUpdateStats() {
+  pracCompare();
+  const stats = pracCalcReviewStats();
+  if (!stats) return { correctCount: 0, errorCount: 0, attempted: 0, netWpm: 0, grossWpm: 0, accuracy: 100, elMin: 1 / 60 };
+
+  if (pracWpmV) pracWpmV.textContent = pracStarted ? stats.netSpeed.toFixed(0) : "0";
+  if (pracAccV) pracAccV.textContent = pracStarted ? stats.acc.toFixed(1) + "%" : "0%";
+  if (pracErrV) pracErrV.textContent = `${stats.okWords} / ${stats.fullMistakes + stats.halfMistakes}`;
+
+  return {
+    correctCount: stats.okWords,
+    errorCount: stats.fullMistakes + stats.halfMistakes,
+    attempted: stats.attempted,
+    netWpm: stats.netSpeed,
+    grossWpm: stats.grossSpeed,
+    accuracy: stats.acc,
+    elMin: stats.elMin,
+    ...stats
+  };
 }
 
 /* ── Finish Drill & Display Results ── */
@@ -777,22 +968,24 @@ function pracFinish() {
   if (pracInputEl) pracInputEl.disabled = true;
 
   const stats = pracUpdateStats();
+  lastPracStats = stats;
+
   const drills = getActiveDrills();
   const catObj = drills.find(c => c.id === pracCategory) || drills[0];
   const setObj = (catObj && catObj.sets[pracSetIdx]) ? catObj.sets[pracSetIdx] : (catObj ? catObj.sets[0] : null);
 
   const rwpm = document.getElementById("pracResWpm");
-  if (rwpm) rwpm.textContent = stats.netWpm.toFixed(2);
+  if (rwpm) rwpm.textContent = stats.netSpeed.toFixed(2);
   const rname = document.getElementById("pracResName");
   if (rname) rname.textContent = setObj ? setObj.name : "Drill Set";
   const rtot = document.getElementById("pracResTotal");
   if (rtot) rtot.textContent = stats.attempted;
   const rpure = document.getElementById("pracResPure");
-  if (rpure) rpure.textContent = stats.correctCount;
+  if (rpure) rpure.textContent = Number.isInteger(stats.pureWords) ? stats.pureWords : stats.pureWords.toFixed(1);
   const rerr = document.getElementById("pracResErr");
-  if (rerr) rerr.textContent = stats.errorCount;
+  if (rerr) rerr.textContent = Number.isInteger(stats.totalMistakes) ? stats.totalMistakes : stats.totalMistakes.toFixed(1);
   const racc = document.getElementById("pracResAcc");
-  if (racc) racc.textContent = stats.accuracy.toFixed(2);
+  if (racc) racc.textContent = stats.acc.toFixed(2);
   const rtime = document.getElementById("pracResTime");
   if (rtime) rtime.textContent = stats.elMin.toFixed(2);
   const rback = document.getElementById("pracResBackspaces");
@@ -801,12 +994,12 @@ function pracFinish() {
   const badge = document.getElementById("pracResBadge");
   if (badge) {
     const minBenchmarkWpm = (pracLang === "hindi") ? 25 : 35;
-    if (stats.accuracy >= 95 && stats.netWpm >= minBenchmarkWpm) {
+    if (stats.acc >= 95 && stats.netSpeed >= minBenchmarkWpm) {
       badge.className = "r-qual-badge qual-pass";
       badge.textContent = (pracLang === "hindi")
         ? "EXCELLENT · उत्कृष्ट गति व शुद्धता"
         : "EXCELLENT · High Speed & Precision";
-    } else if (stats.accuracy >= 85) {
+    } else if (stats.acc >= 85) {
       badge.className = "r-qual-badge qual-pass";
       badge.textContent = (pracLang === "hindi")
         ? "GOOD DRILL · अच्छा अभ्यास"
@@ -828,6 +1021,7 @@ function pracReset() {
   pracStarted = false; pracFinished = false;
   pracStartTime = 0;
   pracBackspaceCount = 0;
+  lastPracStats = null;
   pracTimeLeft = pracDurationSec;
   if (pracInputEl) {
     pracInputEl.value = "";
@@ -845,6 +1039,8 @@ function pracReset() {
   if (pracErrV) pracErrV.textContent = "0 / 0";
   
   if (pracOverlay) pracOverlay.classList.remove("show");
+  const revOv = document.getElementById("reviewOverlay");
+  if (revOv) revOv.classList.remove("show");
   if (pracEngWarn) pracEngWarn.classList.remove("show");
   if (typeof hideTip === "function") hideTip();
   loadPracticeDrill();
@@ -1091,6 +1287,15 @@ function setupPracticeEvents() {
 
   const pracResBackSetupBtn = document.getElementById("pracResBackSetupBtn");
   if (pracResBackSetupBtn) pracResBackSetupBtn.addEventListener("click", () => switchPage("setup"));
+
+  const pracReviewBtn = document.getElementById("pracReviewBtn");
+  if (pracReviewBtn) {
+    pracReviewBtn.addEventListener("click", () => {
+      if (typeof window.openReviewModal === "function" && lastPracStats) {
+        window.openReviewModal(lastPracStats, "practice");
+      }
+    });
+  }
 
   const pracAgainBtn = document.getElementById("pracAgainBtn");
   if (pracAgainBtn) pracAgainBtn.addEventListener("click", () => {

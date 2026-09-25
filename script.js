@@ -623,12 +623,21 @@ function wordSimilarity(a, b) {
   return Math.max(0, 1 - (dist / maxLen));
 }
 
+function getActiveLang() {
+  const practiceView = document.getElementById("viewPractice");
+  if (practiceView && practiceView.style.display !== "none" && typeof pracLang !== "undefined") {
+    return pracLang;
+  }
+  return typeof lang !== "undefined" ? lang : "hindi";
+}
+
 function matchScore(target, typed) {
   if (target === typed) return 12;
   const strippedT = stripPunct(target);
   const strippedU = stripPunct(typed);
   if (strippedT === strippedU && strippedT.length > 0) return 9;
-  if (lang === "english") {
+  const curLang = getActiveLang();
+  if (curLang === "english") {
     if (target.toLowerCase() === typed.toLowerCase()) return 8;
     if (strippedT.toLowerCase() === strippedU.toLowerCase() && strippedT.length > 0) return 7;
   }
@@ -775,6 +784,8 @@ function alignWordsPrefix(targets, typeds) {
 }
 
 let lastTestStats = null;
+let currentReviewStats = null;
+let currentReviewMode = "test";
 let currentReviewFilter = "mistakes";
 
 function compare() {
@@ -1136,7 +1147,9 @@ function showWordDetail(item) {
 
   el("rdIndex").textContent = `Word #${item.index}`;
   el("rdTarget").textContent = item.targetWord;
-  el("rdTyped").textContent = item.typedWord;
+  const typedEl = el("rdTyped");
+  typedEl.textContent = item.typedWord;
+  typedEl.style.color = item.status === "ok" ? "var(--ok)" : (item.status === "half" ? "#fbbf24" : "var(--bad)");
   el("rdReason").textContent = item.reason;
   detailCard.style.display = "block";
 }
@@ -1145,6 +1158,9 @@ function renderReviewPassage(stats) {
   const revPassageEl = el("revPassage");
   revPassageEl.innerHTML = "";
   el("revDetailCard").style.display = "none";
+
+  const currentLang = stats.lang || (typeof lang !== "undefined" ? lang : "hindi");
+  revPassageEl.style.fontFamily = (currentLang === "hindi") ? "var(--dev)" : "var(--serif)";
 
   const allItems = [...stats.reviewItems, ...stats.unattemptedItems];
   
@@ -1209,6 +1225,8 @@ function renderReviewTable(stats, filter) {
   }
   empty.style.display = "none";
 
+  const currentLang = stats.lang || (typeof lang !== "undefined" ? lang : "hindi");
+
   filtered.forEach(item => {
     const tr = document.createElement("tr");
     const badgeClass = item.status;
@@ -1220,8 +1238,8 @@ function renderReviewTable(stats, filter) {
 
     tr.innerHTML = `
       <td>${item.index}</td>
-      <td class="dev-text" style="color:var(--ok)"><b>${escapeHtml(item.targetWord)}</b></td>
-      <td class="dev-text" style="color:${item.status === 'ok' ? 'var(--ok)' : (item.status === 'half' ? '#fbbf24' : 'var(--bad)')}">
+      <td class="${currentLang === 'hindi' ? 'dev-text' : ''}" style="color:var(--ok)"><b>${escapeHtml(item.targetWord)}</b></td>
+      <td class="${currentLang === 'hindi' ? 'dev-text' : ''}" style="color:${item.status === 'ok' ? 'var(--ok)' : (item.status === 'half' ? '#fbbf24' : 'var(--bad)')}">
         <b>${escapeHtml(item.typedWord)}</b>
       </td>
       <td><span class="tb-badge ${badgeClass}">${badgeText}</span></td>
@@ -1250,19 +1268,39 @@ function renderReviewTable(stats, filter) {
   });
 }
 
-function openReviewModal() {
-  if (!lastTestStats) return;
-  overlay.classList.remove("show");
-  
-  el("revPure").textContent = Number.isInteger(lastTestStats.pureWords) ? lastTestStats.pureWords : lastTestStats.pureWords.toFixed(1);
-  el("revFull").textContent = lastTestStats.fullMistakes;
-  el("revHalf").textContent = lastTestStats.halfMistakes;
-  el("revTotalErr").textContent = Number.isInteger(lastTestStats.totalMistakes) ? lastTestStats.totalMistakes : lastTestStats.totalMistakes.toFixed(1);
-  el("revAcc").textContent = lastTestStats.acc.toFixed(2) + "%";
-  el("revSpeed").textContent = lastTestStats.netSpeed.toFixed(2) + " WPM";
+function openReviewModal(customStats, mode) {
+  currentReviewStats = customStats || lastTestStats;
+  currentReviewMode = mode || (customStats && customStats !== lastTestStats ? "practice" : "test");
+  if (!currentReviewStats) return;
 
-  renderReviewPassage(lastTestStats);
-  renderReviewTable(lastTestStats, "mistakes");
+  if (currentReviewMode === "practice") {
+    const pracOv = document.getElementById("pracOverlay");
+    if (pracOv) pracOv.classList.remove("show");
+    const revTitle = el("revTitle");
+    if (revTitle) revTitle.innerHTML = 'Drill Review &amp; Error Analysis <span class="badge-tag">अभ्यास का विश्लेषण</span>';
+    const retakeBtn = el("revRetakeBtn");
+    if (retakeBtn) retakeBtn.textContent = "↺ Retake Drill";
+    const revSetupBtn = el("revSetupBtn");
+    if (revSetupBtn) revSetupBtn.textContent = "← Exam Portal";
+  } else {
+    overlay.classList.remove("show");
+    const revTitle = el("revTitle");
+    if (revTitle) revTitle.innerHTML = 'Test Review &amp; Error Analysis <span class="badge-tag">गलतियों का विश्लेषण</span>';
+    const retakeBtn = el("revRetakeBtn");
+    if (retakeBtn) retakeBtn.textContent = "↺ Retake Test";
+    const revSetupBtn = el("revSetupBtn");
+    if (revSetupBtn) revSetupBtn.textContent = "⚙ Change Test";
+  }
+
+  el("revPure").textContent = Number.isInteger(currentReviewStats.pureWords) ? currentReviewStats.pureWords : currentReviewStats.pureWords.toFixed(1);
+  el("revFull").textContent = currentReviewStats.fullMistakes;
+  el("revHalf").textContent = currentReviewStats.halfMistakes;
+  el("revTotalErr").textContent = Number.isInteger(currentReviewStats.totalMistakes) ? currentReviewStats.totalMistakes : currentReviewStats.totalMistakes.toFixed(1);
+  el("revAcc").textContent = currentReviewStats.acc.toFixed(2) + "%";
+  el("revSpeed").textContent = currentReviewStats.netSpeed.toFixed(2) + " WPM";
+
+  renderReviewPassage(currentReviewStats);
+  renderReviewTable(currentReviewStats, "mistakes");
 
   document.querySelectorAll("#revFilterSeg button").forEach(b => {
     b.classList.toggle("active", b.dataset.filter === "mistakes");
@@ -1272,9 +1310,22 @@ function openReviewModal() {
 }
 
 function closeReviewModal() {
-  el("reviewOverlay").classList.remove("show");
-  overlay.classList.add("show");
+  const revOverlay = el("reviewOverlay");
+  if (revOverlay) revOverlay.classList.remove("show");
+  if (currentReviewMode === "practice") {
+    const pracOv = document.getElementById("pracOverlay");
+    if (pracOv) pracOv.classList.add("show");
+  } else {
+    overlay.classList.add("show");
+  }
 }
+
+// Expose review helpers on window
+window.openReviewModal = openReviewModal;
+window.closeReviewModal = closeReviewModal;
+window.renderReviewPassage = renderReviewPassage;
+window.renderReviewTable = renderReviewTable;
+window.showWordDetail = showWordDetail;
 
 /* ── Inscript Typing & Key Sounds ── */
 inputEl.addEventListener("keydown", e => {
@@ -1666,12 +1717,17 @@ el("againBtn").addEventListener("click", () => {
   overlay.classList.remove("show");
   reset();
 });
-el("reviewBtn").addEventListener("click", openReviewModal);
+el("reviewBtn").addEventListener("click", () => openReviewModal(lastTestStats, "test"));
 el("closeReviewBtn").addEventListener("click", closeReviewModal);
 el("revBackResultBtn").addEventListener("click", closeReviewModal);
 el("revRetakeBtn").addEventListener("click", () => {
-  el("reviewOverlay").classList.remove("show");
-  reset();
+  const revOverlay = el("reviewOverlay");
+  if (revOverlay) revOverlay.classList.remove("show");
+  if (currentReviewMode === "practice") {
+    if (typeof pracReset === "function") pracReset();
+  } else {
+    reset();
+  }
 });
 
 /* ── Page Navigation (Setup View <-> Test View) ── */
@@ -1722,10 +1778,20 @@ document.querySelectorAll("#revFilterSeg button").forEach(b => {
   b.addEventListener("click", () => {
     document.querySelectorAll("#revFilterSeg button").forEach(x => x.classList.remove("active"));
     b.classList.add("active");
-    if (lastTestStats) {
-      renderReviewTable(lastTestStats, b.dataset.filter);
+    const activeStats = currentReviewStats || lastTestStats;
+    if (activeStats) {
+      renderReviewTable(activeStats, b.dataset.filter);
     }
   });
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    const revOv = el("reviewOverlay");
+    if (revOv && revOv.classList.contains("show")) {
+      closeReviewModal();
+    }
+  }
 });
 
 /* ── Theme Toggle ── */
