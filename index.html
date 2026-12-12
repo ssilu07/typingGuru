@@ -28,6 +28,9 @@
       <button class="btn btn-practice-nav" id="openPracticeNavBtn" title="विशेष ड्रिल अभ्यास (Hindi &amp; English)">
         🎯 Practice Drills
       </button>
+      <button class="btn btn-ghost btn-nav-reports" id="openReportsNavBtn" title="पिछले मॉक टेस्ट की रिपोर्ट देखें">
+        📊 Reports
+      </button>
       <div class="nav-badge">
         <span class="dot"></span>
         UP Police · Mangal Inscript · Legal
@@ -216,6 +219,7 @@
           <span class="tb-icon-hidden" style="display:none;">🙈 Typing Box: Hidden</span>
         </button>
         <button class="btn btn-ghost" id="restartBtn">↺ Restart Test</button>
+        <button class="btn btn-ghost" id="finishEarlyBtn" title="टेस्ट अभी समाप्त करें और रिपोर्ट देखें">✓ Finish &amp; Report</button>
       </div>
     </div>
 
@@ -788,7 +792,96 @@
     <div class="r-foot">
       <button class="btn btn-secondary" id="resBackSetupBtn" style="background:var(--surface-2); border:1px solid var(--border-2); color:var(--text); font-weight:600;">⚙ Change Test</button>
       <button class="btn btn-secondary" id="reviewBtn" style="background:var(--surface-2); border:1px solid var(--border-2); color:var(--text); font-weight:600;">🔍 Review Mistakes</button>
+      <button class="btn btn-report-open" id="openReportBtn">📊 Improvement Report</button>
       <button class="btn btn-danger" id="againBtn">↺ Retake Test</button>
+    </div>
+  </div>
+</div>
+
+<!-- Diagnostic & Improvement Report Overlay -->
+<div class="overlay" id="reportOverlay" role="dialog" aria-modal="true" aria-labelledby="repTitle">
+  <div class="result review-modal report-modal">
+    <div class="r-head rev-head">
+      <div class="rev-head-info">
+        <div class="rev-title-row">
+          <h2 id="repTitle">Mock Performance &amp; Improvement Report <span class="badge-tag">सुधार रिपोर्ट</span></h2>
+          <button class="theme-toggle" id="closeReportBtn" aria-label="Close Report" title="Close Report" style="width:32px;height:32px;font-size:14px;">✕</button>
+        </div>
+        <div class="rev-pills" id="repSummaryPills"></div>
+      </div>
+    </div>
+
+    <div class="rev-body rep-body">
+      <!-- Auto Diagnosis & Action Plan -->
+      <div class="rev-card">
+        <div class="rev-card-header flex-between">
+          <div class="rev-card-title">
+            <span class="card-icon">🎯</span>
+            <b>Auto-Diagnosis &amp; Priority Improvements (सुधार के मुख्य बिंदु)</b>
+          </div>
+          <span class="rep-status-pill" id="repGapBadge">—</span>
+        </div>
+        <div class="rep-insights-grid" id="repInsightsGrid"></div>
+      </div>
+
+      <!-- Pattern & Mistake Breakdown -->
+      <div class="rev-card">
+        <div class="rev-card-header">
+          <div class="rev-card-title">
+            <span class="card-icon">🔬</span>
+            <b>Error Pattern Breakdown &amp; Recommended Drills</b>
+          </div>
+        </div>
+        <div class="rep-patterns" id="repPatternsBox"></div>
+      </div>
+
+      <!-- Shareable Text Report for AI Review -->
+      <div class="rev-card">
+        <div class="rev-card-header flex-between">
+          <div class="rev-card-title">
+            <span class="card-icon">📋</span>
+            <b>Shareable Report (कॉपी करके चैट में भेजें)</b>
+          </div>
+          <div class="rep-export-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="copyReportBtn">📋 Copy Report</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="downloadReportBtn">⬇ Download .txt</button>
+          </div>
+        </div>
+        <textarea id="repTextPreview" class="rep-text-preview" readonly aria-label="Formatted text report"></textarea>
+      </div>
+
+      <!-- Recent Mock History -->
+      <div class="rev-card">
+        <div class="rev-card-header flex-between">
+          <div class="rev-card-title">
+            <span class="card-icon">📈</span>
+            <b>Recent Mock History (पिछले मॉक टेस्ट)</b>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearHistoryBtn" title="Clear saved history">🗑 Clear</button>
+        </div>
+        <div class="rev-table-container">
+          <table class="rev-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Lang</th>
+                <th>Dur</th>
+                <th>Net WPM</th>
+                <th>Acc %</th>
+                <th>Backspaces</th>
+                <th>Mistakes (F/H)</th>
+              </tr>
+            </thead>
+            <tbody id="repHistoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="r-foot rev-foot">
+      <button class="btn btn-ghost" id="repBackResultBtn">← Back to Result</button>
+      <button class="btn btn-secondary" id="repOpenReviewBtn" style="background:var(--surface-2); border:1px solid var(--border-2); color:var(--text); font-weight:600;">🔍 Word Review</button>
+      <button class="btn btn-danger" id="repRetakeBtn">↺ Retake Test</button>
     </div>
   </div>
 </div>

@@ -1056,7 +1056,18 @@ function finish() {
   clearInterval(timerId);
   inputEl.disabled = true;
   const s = updateStats();
+  const curPassage = (LANGS[lang] && LANGS[lang][level] && LANGS[lang][level][+sel.value]) || {};
+  s.lang = lang;
+  s.level = level;
+  s.passageName = curPassage.name || "Passage";
+  s.durationMin = Math.round(durationSec / 60);
+  s.backspaces = backspaceCount;
+  s.candidate = (el("nameIn").value.trim() || "SUMIT").toUpperCase();
+  s.timestamp = new Date().toISOString();
   lastTestStats = s;
+  if (s.attempted > 0 || s.keystrokes > 0) {
+    saveMockHistory(s);
+  }
 
   const name = el("nameIn").value.trim();
   el("rName").textContent = name || "—";
@@ -1718,6 +1729,35 @@ el("againBtn").addEventListener("click", () => {
   reset();
 });
 el("reviewBtn").addEventListener("click", () => openReviewModal(lastTestStats, "test"));
+if (el("openReportBtn")) {
+  el("openReportBtn").addEventListener("click", () => openReportModal(lastTestStats));
+}
+if (el("openReportsNavBtn")) {
+  el("openReportsNavBtn").addEventListener("click", () => openReportModal(lastTestStats));
+}
+if (el("finishEarlyBtn")) {
+  el("finishEarlyBtn").addEventListener("click", () => {
+    if (!started) {
+      if (inputEl) inputEl.focus();
+      return;
+    }
+    finish();
+  });
+}
+if (el("closeReportBtn")) el("closeReportBtn").addEventListener("click", closeReportModal);
+if (el("repBackResultBtn")) el("repBackResultBtn").addEventListener("click", closeReportModal);
+if (el("repOpenReviewBtn")) {
+  el("repOpenReviewBtn").addEventListener("click", () => {
+    if (el("reportOverlay")) el("reportOverlay").classList.remove("show");
+    openReviewModal(lastTestStats, "test");
+  });
+}
+if (el("repRetakeBtn")) {
+  el("repRetakeBtn").addEventListener("click", () => {
+    if (el("reportOverlay")) el("reportOverlay").classList.remove("show");
+    reset();
+  });
+}
 el("closeReviewBtn").addEventListener("click", closeReviewModal);
 el("revBackResultBtn").addEventListener("click", closeReviewModal);
 el("revRetakeBtn").addEventListener("click", () => {
@@ -1832,3 +1872,387 @@ if (typeof setPracticeHighlight === "function") {
 fillSelect();
 reset();
 updateTypeBoxUI();
+
+/* ── Mock Performance & Improvement Report Engine ── */
+const MOCK_HISTORY_KEY = "tg-mock-history";
+
+function loadMockHistory() {
+  try {
+    const raw = localStorage.getItem(MOCK_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveMockHistory(stats) {
+  const history = loadMockHistory();
+  const entry = {
+    id: Date.now(),
+    timestamp: stats.timestamp || new Date().toISOString(),
+    lang: stats.lang || lang,
+    level: stats.level || level,
+    passageName: stats.passageName || "",
+    durationMin: stats.durationMin || Math.round(durationSec / 60),
+    elapsedMin: Number((stats.min || 0).toFixed(2)),
+    netSpeed: Number((stats.netSpeed || 0).toFixed(2)),
+    grossSpeed: Number((stats.grossSpeed || 0).toFixed(2)),
+    acc: Number((stats.acc || 0).toFixed(2)),
+    attempted: stats.attempted || 0,
+    pureWords: stats.pureWords || 0,
+    fullMistakes: stats.fullMistakes || 0,
+    halfMistakes: stats.halfMistakes || 0,
+    backspaces: stats.backspaces || 0,
+    keystrokes: stats.keystrokes || 0
+  };
+  history.unshift(entry);
+  if (history.length > 20) history.length = 20;
+  try {
+    localStorage.setItem(MOCK_HISTORY_KEY, JSON.stringify(history));
+  } catch (e) {}
+}
+
+function analyzeMockReport(stats) {
+  const activeLang = stats.lang || lang;
+  const reqSpeed = activeLang === "hindi" ? 25.0 : 30.0;
+  const safeSpeed = activeLang === "hindi" ? 30.0 : 35.0;
+  const reqAcc = 85.0;
+
+  const net = stats.netSpeed || 0;
+  const acc = stats.acc || 0;
+  const backspaces = stats.backspaces ?? backspaceCount ?? 0;
+  const keystrokes = stats.keystrokes || 0;
+  const min = stats.min || 0;
+  const bsRatio = keystrokes > 0 ? (backspaces / keystrokes) * 100 : 0;
+  const bsPerWord = stats.attempted > 0 ? (backspaces / stats.attempted) : 0;
+  const wpmLostEst = min > 0 ? ((backspaces / 5) / min) : 0;
+
+  const mistakes = (stats.reviewItems || []).filter(i => i.status !== "ok");
+  const categories = {
+    spelling: 0,
+    punctuation: 0,
+    capitalisation: 0,
+    omission: 0,
+    addition: 0,
+    transposition: 0
+  };
+  const patterns = {};
+  const addPat = (key) => { patterns[key] = (patterns[key] || 0) + 1; };
+
+  const hiShiftRegex = /[खघछझठढथधफभषशऋःँ।ऑऔऐआईऊभङघधझढञ]/;
+  const enCommonSet = new Set([
+    "the","a","an","and","also","this","that","these","those","their","there",
+    "they","them","is","am","are","was","were","be","been","have","has","had",
+    "with","for","from","into","which","would","could","should"
+  ]);
+
+  mistakes.forEach(m => {
+    const cat = (m.category || "").toLowerCase();
+    if (m.status === "omission" || cat.includes("omission")) categories.omission++;
+    else if (cat.includes("addition")) categories.addition++;
+    else if (cat.includes("transposition")) categories.transposition++;
+    else if (cat.includes("punctuation & case")) {
+      categories.punctuation++;
+      categories.capitalisation++;
+    } else if (cat.includes("punctuation")) categories.punctuation++;
+    else if (cat.includes("capitalisation")) categories.capitalisation++;
+    else categories.spelling++;
+
+    const tgt = m.targetWord || "";
+    const typ = m.typedWord || "";
+    if (!tgt || tgt.startsWith("—")) return;
+
+    if (activeLang === "hindi") {
+      if (/\u0930\u094D|\u094D\u0930/.test(tgt)) addPat("रकार / रेफ (क्र, प्र, कर्म, धर्म)");
+      if (/\u094D/.test(tgt)) addPat("अर्धाक्षर / हलंत (D key)");
+      if (hiShiftRegex.test(tgt) || /(क्ष|त्र|ज्ञ|श्र)/.test(tgt)) addPat("Shift कुंजी / संयुक्ताक्षर");
+      if (/[\u093E-\u094C\u0902\u0901\u0903]/.test(tgt)) addPat("मात्राएं / अनुस्वार / चंद्रबिंदु");
+      if (/[।,?!\-()0-9]/.test(tgt)) addPat("विराम चिन्ह / अंक");
+    } else {
+      const cleanLower = stripPunct(tgt).toLowerCase();
+      if (enCommonSet.has(cleanLower)) addPat("Common Sight Words (the, this, that, their...)");
+      if (/(.)\1/i.test(cleanLower)) addPat("Double Letters (cc, mm, ss, ll, tt...)");
+      if (/[A-Z]/.test(tgt)) addPat("Shift / Capitalization");
+      if (/[0-9\.,!?:;\"'()\-]/.test(tgt)) addPat("Punctuation / Numbers");
+    }
+  });
+
+  const insights = [];
+  const speedGap = reqSpeed - net;
+  const safeGap = safeSpeed - net;
+
+  if (net < reqSpeed) {
+    insights.push({
+      priority: "high",
+      title: `स्पीड कट-ऑफ से ${speedGap.toFixed(1)} WPM कम है`,
+      desc: `अभी ${net.toFixed(1)} WPM आ रही है (पास होने के लिए ${reqSpeed} WPM और सेफ ज़ोन के लिए ${safeSpeed}+ WPM चाहिए)। छोटे-छोटे pauses खत्म करें और 1 शब्द आगे पढ़कर (look-ahead) टाइप करें।`
+    });
+  } else if (net < safeSpeed) {
+    insights.push({
+      priority: "med",
+      title: `कट-ऑफ पार, लेकिन सेफ ज़ोन (${safeSpeed} WPM) से ${safeGap.toFixed(1)} WPM दूर`,
+      desc: `आपने ${reqSpeed} WPM का कट-ऑफ पार कर लिया है (${net.toFixed(1)} WPM)। एग्जाम प्रेशर में 3–4 WPM गिर सकती है, इसलिए ${safeSpeed}+ WPM तक पहुंचाएं।`
+    });
+  } else {
+    insights.push({
+      priority: "ok",
+      title: `शानदार स्पीड (${net.toFixed(1)} WPM — सेफ ज़ोन में)`,
+      desc: `आपकी स्पीड UP Police के ${reqSpeed} WPM कट-ऑफ और ${safeSpeed} WPM सेफ टारगेट से ऊपर है। अब 92%+ शुद्धता बनाए रखने पर ध्यान दें।`
+    });
+  }
+
+  if (acc < reqAcc) {
+    insights.push({
+      priority: "high",
+      title: `Accuracy ${acc.toFixed(1)}% है (85% से कम — Disqualify रिस्क!)`,
+      desc: `UP Police में 85% से कम शुद्धता पर सीधे अनुत्तीर्ण कर दिया जाता है। अभी रफ्तार 2–3 WPM धीमी करके सही शब्द टाइप करने पर ध्यान दें।`
+    });
+  } else if (acc < 90) {
+    insights.push({
+      priority: "med",
+      title: `Accuracy बॉर्डरलाइन (${acc.toFixed(1)}%) पर है`,
+      desc: `85% कट-ऑफ से ऊपर हैं, लेकिन परीक्षा में 90%+ लक्ष्य रखें ताकि एक-दो कठिन पैराग्राफ से नुकसान न हो।`
+    });
+  } else {
+    insights.push({
+      priority: "ok",
+      title: `बेहतरीन शुद्धता (${acc.toFixed(1)}%)`,
+      desc: `आपकी accuracy 90% से ऊपर है। अब बिना शुद्धता गिराए धीरे-धीरे रफ्तार बढ़ाएं।`
+    });
+  }
+
+  if (bsPerWord >= 0.4 || bsRatio >= 12) {
+    insights.push({
+      priority: "high",
+      title: `Backspace बहुत ज्यादा (${backspaces} बार · ~${wpmLostEst.toFixed(1)} WPM नुकसान)`,
+      desc: `हर शब्द पर औसतन ${bsPerWord.toFixed(2)} Backspace लग रहे हैं। पिछले शब्द पर वापस न जाएं — गलत शब्द को छोड़कर आगे बढ़ें, स्पीड तुरंत बढ़ेगी।`
+    });
+  } else if (backspaces > 0) {
+    insights.push({
+      priority: "ok",
+      title: `Backspace नियंत्रण में (${backspaces} बार)`,
+      desc: `Backspace का उपयोग संतुलित है (~${bsRatio.toFixed(0)}% कीज़)। इसे और कम करने की कोशिश करें।`
+    });
+  }
+
+  if (categories.omission > 0 || categories.addition > 0) {
+    insights.push({
+      priority: "med",
+      title: `शब्द छूट रहे या अतिरिक्त टाइप हो रहे (${categories.omission} Omission, ${categories.addition} Addition)`,
+      desc: `लाइन बदलते समय या तेज़ पढ़ने में शब्द छूट रहे हैं। नज़र हमेशा मौजूदा और अगले शब्द पर टिकाकर रखें।`
+    });
+  }
+
+  // Drill recommendations
+  const drills = [];
+  if (activeLang === "hindi") {
+    if (patterns["अर्धाक्षर / हलंत (D key)"]) drills.push("🎯 Hindi Drill 1: अर्धाक्षर एवं हलंत (D key)");
+    if (patterns["Shift कुंजी / संयुक्ताक्षर"]) drills.push("🎯 Hindi Drill 2: शिफ्ट कुंजी एवं संयुक्ताक्षर");
+    if (patterns["मात्राएं / अनुस्वार / चंद्रबिंदु"]) drills.push("🎯 Hindi Drill 3: समस्त मात्राएं एवं स्वर अभ्यास");
+    if (patterns["रकार / रेफ (क्र, प्र, कर्म, धर्म)"]) drills.push("🎯 Hindi Drill 4: 'र' के विभिन्न रूप (⇧#, ⇧$)");
+    if (drills.length === 0) drills.push("🎯 Hindi Drill 5: परीक्षा स्पीड बूस्टर पैसेज + Drill 7: बायां-दायां हाथ समन्वय");
+  } else {
+    if (patterns["Common Sight Words (the, this, that, their...)"]) drills.push("🎯 English Drill 2: Common Words & Sight Vocabulary");
+    if (patterns["Shift / Capitalization"]) drills.push("🎯 English Drill 3: Shift Keys & Capitalization");
+    if (patterns["Punctuation / Numbers"]) drills.push("🎯 English Drill 4 & 5: Punctuation & Numbers");
+    if (patterns["Double Letters (cc, mm, ss, ll, tt...)"]) drills.push("🎯 English Drill 6: Tricky Words & Double Letters");
+    if (drills.length === 0) drills.push("🎯 English Drill 7: Exam Speed Booster Passages");
+  }
+
+  return {
+    reqSpeed, safeSpeed, reqAcc, bsRatio, bsPerWord, wpmLostEst,
+    categories, patterns, insights, drills, mistakes
+  };
+}
+
+function formatTextReport(stats, analysis) {
+  const activeLang = stats.lang || lang;
+  const langLabel = activeLang === "hindi" ? "Hindi (Mangal Inscript)" : "English";
+  const dt = stats.timestamp ? new Date(stats.timestamp).toLocaleString("en-IN") : new Date().toLocaleString("en-IN");
+  const qualified = (stats.netSpeed >= analysis.reqSpeed && stats.acc >= analysis.reqAcc) ? "QUALIFIED" : "NOT QUALIFIED";
+
+  const lines = [
+    "=== TYPINGGURU UP POLICE MOCK REPORT ===",
+    `Date: ${dt} | Candidate: ${stats.candidate || "SUMIT"}`,
+    `Language: ${langLabel} | Level: ${stats.level || level} | Passage: ${stats.passageName || "-"}`,
+    `Duration: ${stats.durationMin || Math.round(durationSec / 60)} min (Elapsed: ${(stats.min || 0).toFixed(2)} min)`,
+    `Status: ${qualified} (Target: ${analysis.reqSpeed} WPM & ${analysis.reqAcc}% Acc | Safe: ${analysis.safeSpeed}+ WPM)`,
+    "",
+    "--- CORE METRICS ---",
+    `Net Speed: ${(stats.netSpeed || 0).toFixed(2)} WPM | Gross Speed: ${(stats.grossSpeed || 0).toFixed(2)} WPM`,
+    `Accuracy: ${(stats.acc || 0).toFixed(2)}% | Pure Words: ${stats.pureWords} / Attempted: ${stats.attempted} (Passage Total: ${stats.totalPassageWords})`,
+    `Mistakes: Full=${stats.fullMistakes}, Half=${stats.halfMistakes}, Total Penalty=${stats.totalMistakes}`,
+    `Keystrokes: ${stats.keystrokes} | Backspaces: ${stats.backspaces ?? backspaceCount} (${analysis.bsRatio.toFixed(1)}% of keys, ~${analysis.wpmLostEst.toFixed(1)} WPM overhead)`,
+    "",
+    "--- ERROR CATEGORIES ---",
+    `Spelling/Matra: ${analysis.categories.spelling} | Punctuation: ${analysis.categories.punctuation} | Capitalisation: ${analysis.categories.capitalisation}`,
+    `Omissions: ${analysis.categories.omission} | Additions: ${analysis.categories.addition} | Transpositions: ${analysis.categories.transposition}`
+  ];
+
+  const patEntries = Object.entries(analysis.patterns).sort((a, b) => b[1] - a[1]);
+  if (patEntries.length > 0) {
+    lines.push("", "--- DETECTED WEAK PATTERNS ---");
+    patEntries.forEach(([k, v]) => lines.push(`- ${k}: ${v} word(s)`));
+  }
+
+  if (analysis.mistakes.length > 0) {
+    lines.push("", "--- SAMPLE MISTAKES (TOP 15) ---");
+    analysis.mistakes.slice(0, 15).forEach((m, idx) => {
+      lines.push(`${idx + 1}. Expected: "${m.targetWord}" | Typed: "${m.typedWord}" [${m.category}]`);
+    });
+  }
+
+  lines.push("", "--- RECOMMENDED DRILLS ---");
+  analysis.drills.forEach(d => lines.push(`- ${d}`));
+  lines.push("========================================");
+  return lines.join("\n");
+}
+
+function renderHistoryTable() {
+  const tbody = el("repHistoryBody");
+  if (!tbody) return;
+  const history = loadMockHistory();
+  if (history.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-2);padding:14px;">अभी कोई सेव किया हुआ मॉक टेस्ट नहीं है। टेस्ट पूरा करने पर यहाँ रिकॉर्ड दिखेगा।</td></tr>';
+    return;
+  }
+  tbody.innerHTML = history.map(h => {
+    const d = new Date(h.timestamp);
+    const dateStr = isNaN(d.getTime()) ? "-" : d.toLocaleDateString("en-IN", {day: "2-digit", month: "short"}) + " " + d.toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit"});
+    const req = h.lang === "hindi" ? 25 : 30;
+    const ok = h.netSpeed >= req && h.acc >= 85;
+    return `<tr>
+      <td>${escapeHtml(dateStr)}</td>
+      <td>${h.lang === "hindi" ? "हिंदी" : "English"}</td>
+      <td>${h.durationMin}m</td>
+      <td style="font-weight:700;color:${ok ? "var(--ok)" : "var(--bad)"}">${h.netSpeed.toFixed(1)}</td>
+      <td>${h.acc.toFixed(1)}%</td>
+      <td>${h.backspaces}</td>
+      <td>${h.fullMistakes} / ${h.halfMistakes}</td>
+    </tr>`;
+  }).join("");
+}
+
+function openReportModal(stats) {
+  if (overlay) overlay.classList.remove("show");
+  const targetStats = stats || lastTestStats;
+  const pillsEl = el("repSummaryPills");
+  const insightsEl = el("repInsightsGrid");
+  const patternsEl = el("repPatternsBox");
+  const gapBadge = el("repGapBadge");
+  const previewEl = el("repTextPreview");
+  const backBtn = el("repBackResultBtn");
+  const reviewBtn = el("repOpenReviewBtn");
+  const retakeBtn = el("repRetakeBtn");
+
+  if (!targetStats) {
+    if (pillsEl) pillsEl.innerHTML = '<span class="rev-pill">कोई हालिया टेस्ट डेटा नहीं — नीचे पिछला रिकॉर्ड देखें</span>';
+    if (gapBadge) { gapBadge.textContent = "History View"; gapBadge.className = "rep-status-pill"; }
+    if (insightsEl) insightsEl.innerHTML = '<div class="rep-insight-card"><div class="rep-insight-title">नया मॉक टेस्ट दें</div><div class="rep-insight-desc">5 या 10 मिनट का टेस्ट पूरा करें या "✓ Finish & Report" दबाएं, फिर आपकी पूरी सुधार रिपोर्ट यहाँ बन जाएगी।</div></div>';
+    if (patternsEl) patternsEl.innerHTML = "";
+    if (previewEl) previewEl.value = "No active test selected. Complete a mock test to generate a detailed shareable report.";
+    if (backBtn) backBtn.style.display = "none";
+    if (reviewBtn) reviewBtn.style.display = "none";
+    if (retakeBtn) retakeBtn.style.display = "none";
+  } else {
+    if (backBtn) backBtn.style.display = "";
+    if (reviewBtn) reviewBtn.style.display = "";
+    if (retakeBtn) retakeBtn.style.display = "";
+
+    const analysis = analyzeMockReport(targetStats);
+    const qualified = targetStats.netSpeed >= analysis.reqSpeed && targetStats.acc >= analysis.reqAcc;
+    const safe = targetStats.netSpeed >= analysis.safeSpeed && targetStats.acc >= 90;
+
+    if (gapBadge) {
+      gapBadge.className = "rep-status-pill " + (safe ? "pass" : (qualified ? "warn" : "fail"));
+      gapBadge.textContent = safe ? "✓ Safe Zone" : (qualified ? "✓ Qualified (Borderline)" : "⚠ Needs Improvement");
+    }
+
+    if (pillsEl) {
+      pillsEl.innerHTML = `
+        <span class="rev-pill pill-speed">Net: <b>${targetStats.netSpeed.toFixed(1)} WPM</b></span>
+        <span class="rev-pill pill-acc">Acc: <b>${targetStats.acc.toFixed(1)}%</b></span>
+        <span class="rev-pill pill-pure">Pure: <b>${targetStats.pureWords}</b></span>
+        <span class="rev-pill pill-full">Full: <b>${targetStats.fullMistakes}</b></span>
+        <span class="rev-pill pill-half">Half: <b>${targetStats.halfMistakes}</b></span>
+        <span class="rev-pill pill-penalty">Backspaces: <b>${targetStats.backspaces ?? backspaceCount}</b></span>
+      `;
+    }
+
+    if (insightsEl) {
+      insightsEl.innerHTML = analysis.insights.map(ins => `
+        <div class="rep-insight-card priority-${ins.priority}">
+          <div class="rep-insight-title">${escapeHtml(ins.title)}</div>
+          <div class="rep-insight-desc">${escapeHtml(ins.desc)}</div>
+        </div>
+      `).join("");
+    }
+
+    if (patternsEl) {
+      const patEntries = Object.entries(analysis.patterns).sort((a, b) => b[1] - a[1]);
+      const chipsHtml = patEntries.length > 0
+        ? `<div class="rep-pattern-chips">${patEntries.map(([k, v]) => `<span class="rep-chip">${escapeHtml(k)}: <b>${v}</b></span>`).join("")}</div>`
+        : '<div class="rep-drills-box">कोई खास दोहराई जाने वाली पैटर्न गलती नहीं मिली।</div>';
+      const drillsHtml = `<div class="rep-drills-box"><b>सुझाए गए Practice Drills:</b><br>${analysis.drills.map(d => escapeHtml(d)).join("<br>")}</div>`;
+      patternsEl.innerHTML = chipsHtml + drillsHtml;
+    }
+
+    if (previewEl) {
+      previewEl.value = formatTextReport(targetStats, analysis);
+    }
+  }
+
+  renderHistoryTable();
+  if (el("reportOverlay")) el("reportOverlay").classList.add("show");
+}
+
+function closeReportModal() {
+  if (el("reportOverlay")) el("reportOverlay").classList.remove("show");
+  if (lastTestStats && el("viewTest") && el("viewTest").style.display !== "none") {
+    overlay.classList.add("show");
+  }
+}
+
+if (el("copyReportBtn")) {
+  el("copyReportBtn").addEventListener("click", async () => {
+    const txt = el("repTextPreview") ? el("repTextPreview").value : "";
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      const btn = el("copyReportBtn");
+      const orig = btn.textContent;
+      btn.textContent = "✓ Copied!";
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    } catch (e) {
+      if (el("repTextPreview")) {
+        el("repTextPreview").select();
+        document.execCommand("copy");
+      }
+    }
+  });
+}
+
+if (el("downloadReportBtn")) {
+  el("downloadReportBtn").addEventListener("click", () => {
+    const txt = el("repTextPreview") ? el("repTextPreview").value : "";
+    if (!txt) return;
+    const blob = new Blob([txt], {type: "text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const d = new Date().toISOString().slice(0, 10);
+    a.download = `typingguru-report-${d}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+}
+
+if (el("clearHistoryBtn")) {
+  el("clearHistoryBtn").addEventListener("click", () => {
+    try { localStorage.removeItem(MOCK_HISTORY_KEY); } catch (e) {}
+    renderHistoryTable();
+  });
+}

@@ -414,6 +414,12 @@ function setPracticeLang(newLang) {
       ? "मात्रा, अर्धाक्षर एवं शिफ्ट कुंजी विशेष अभ्यास · Matra & Shift Drills"
       : "English Typing Practice Drills · स्पीड व शुद्धता अभ्यास";
   }
+  const pracHeaderTitle = document.getElementById("pracHeaderTitle");
+  if (pracHeaderTitle) {
+    pracHeaderTitle.textContent = (pracLang === "hindi")
+      ? "TypingGuru Practice Arena — हिंदी अभ्यास एवं मात्रा ड्रिल (Hindi Typing Drills)"
+      : "TypingGuru Practice Arena — English Touch Typing & Speed Drills";
+  }
   if (pracHeroDesc) {
     pracHeroDesc.textContent = (pracLang === "hindi")
       ? "हिंदी टाइपिंग में स्पीड बढ़ाने के लिए मात्राओं, हलंत (अर्धाक्षर) और Shift की वर्णों की अलग से डेली ड्रिल प्रैक्टिस करें।"
