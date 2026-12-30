@@ -488,8 +488,13 @@ window.switchPage = function(page, targetLang) {
     if (testView) { testView.style.display = "block"; testView.classList.add("active"); }
     document.body.classList.add("in-test-view");
     if (typeof reset === "function") reset();
-    const inp = document.getElementById("input");
-    if (inp) inp.focus();
+    if (window.fsAutoStart && typeof window.setTypingFullscreen === "function") {
+      window.setTypingFullscreen(true);
+    } else {
+      if (typeof window.updateFullscreenUI === "function") window.updateFullscreenUI();
+      const inp = document.getElementById("input");
+      if (inp) inp.focus();
+    }
   } else if (page === "practice") {
     if (setupView) { setupView.style.display = "none"; setupView.classList.remove("active"); }
     if (testView) { testView.style.display = "none"; testView.classList.remove("active"); }
@@ -516,8 +521,12 @@ window.switchPage = function(page, targetLang) {
         pracReset();
       }
     }
+    if (typeof window.updateFullscreenUI === "function") window.updateFullscreenUI();
   } else {
     // Setup Page
+    if (typeof window.setTypingFullscreen === "function") {
+      window.setTypingFullscreen(false, { skipFocus: true });
+    }
     if (testView) { testView.style.display = "none"; testView.classList.remove("active"); }
     if (practiceView) { practiceView.style.display = "none"; practiceView.classList.remove("active"); }
     if (setupView) { setupView.style.display = "block"; setupView.classList.add("active"); }
@@ -580,6 +589,12 @@ function loadPracticeDrill() {
   const catObj = drills.find(c => c.id === pracCategory) || drills[0];
   const setObj = (catObj && catObj.sets[pracSetIdx]) ? catObj.sets[pracSetIdx] : (catObj ? catObj.sets[0] : null);
   if (!setObj) return;
+
+  const pracHeaderTitle = document.getElementById("pracHeaderTitle");
+  if (pracHeaderTitle) {
+    const langPrefix = (pracLang === "hindi") ? "हिंदी अभ्यास" : "English Practice";
+    pracHeaderTitle.textContent = `${langPrefix} — ${setObj.name}`;
+  }
 
   const words = setObj.text.trim().split(/\s+/).filter(w => w.length > 0);
   pracPassageEl.innerHTML = "";

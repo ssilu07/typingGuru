@@ -1439,16 +1439,239 @@ if (audioBtn) {
 }
 setSoundEnabled(soundEnabled, false);
 
-const fsBtn = el("fullscreenBtn");
-if (fsBtn) {
-  fsBtn.addEventListener("click", () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
-  });
+/* ── Unified Full Screen Typing Mode (Test & Practice) ── */
+let typingFullscreen = false;
+let nativeFullscreenEntered = false;
+let fsAutoStart = (localStorage.getItem("tg-fullscreen-auto") === "on");
+let fsToastTimer = null;
+
+function getNativeFullscreenElement() {
+  return document.fullscreenElement
+    || document.webkitFullscreenElement
+    || document.mozFullScreenElement
+    || document.msFullscreenElement
+    || null;
 }
+
+function requestNativeFullscreen() {
+  const root = document.documentElement;
+  const req = root.requestFullscreen
+    || root.webkitRequestFullscreen
+    || root.mozRequestFullScreen
+    || root.msRequestFullscreen;
+  if (!req) return Promise.resolve(false);
+  try {
+    const res = req.call(root);
+    if (res && typeof res.then === "function") {
+      return res.then(() => {
+        nativeFullscreenEntered = true;
+        return true;
+      }).catch(() => false);
+    }
+    nativeFullscreenEntered = Boolean(getNativeFullscreenElement());
+    return Promise.resolve(nativeFullscreenEntered);
+  } catch (e) {
+    return Promise.resolve(false);
+  }
+}
+
+function exitNativeFullscreen() {
+  const exit = document.exitFullscreen
+    || document.webkitExitFullscreen
+    || document.mozCancelFullScreen
+    || document.msExitFullscreen;
+  if (!exit || !getNativeFullscreenElement()) return Promise.resolve();
+  try {
+    const res = exit.call(document);
+    if (res && typeof res.then === "function") {
+      return res.catch(() => {});
+    }
+  } catch (e) {}
+  return Promise.resolve();
+}
+
+function showFsToast(msg) {
+  const toast = el("fsToast");
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.add("show");
+  clearTimeout(fsToastTimer);
+  fsToastTimer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2400);
+}
+
+function isTypingViewActive() {
+  const testView = el("viewTest");
+  const practiceView = el("viewPractice");
+  const inTest = testView && testView.style.display !== "none" && testView.classList.contains("active");
+  const inPrac = practiceView && practiceView.style.display !== "none" && practiceView.classList.contains("active");
+  return inTest || inPrac;
+}
+
+function updateFullscreenUI() {
+  const isFs = typingFullscreen;
+
+  // Topbar Full Screen toggle buttons (Test & Practice)
+  const topBtns = [
+    el("testFullscreenToggleBtn"),
+    el("pracFullscreenToggleBtn")
+  ];
+  topBtns.forEach(btn => {
+    if (!btn) return;
+    btn.classList.toggle("active", isFs);
+    btn.setAttribute("aria-pressed", String(isFs));
+    const enterSpan = btn.querySelector(".fs-icon-enter");
+    const exitSpan = btn.querySelector(".fs-icon-exit");
+    if (enterSpan) enterSpan.style.display = isFs ? "none" : "";
+    if (exitSpan) exitSpan.style.display = isFs ? "" : "none";
+    btn.title = isFs
+      ? "Exit Full Screen / फुल स्क्रीन बंद करें (Esc)"
+      : "Enter Full Screen / फुल स्क्रीन चालू करें";
+  });
+
+  // Pill Full Screen toggle buttons (Test & Practice)
+  const pillBtns = [
+    el("fullscreenBtn"),
+    el("pracFullscreenBtn")
+  ];
+  pillBtns.forEach(btn => {
+    if (!btn) return;
+    btn.classList.toggle("active", isFs);
+    btn.setAttribute("aria-pressed", String(isFs));
+    const enterSvg = btn.querySelector(".fs-pill-icon-enter");
+    const exitSvg = btn.querySelector(".fs-pill-icon-exit");
+    if (enterSvg) enterSvg.style.display = isFs ? "none" : "";
+    if (exitSvg) exitSvg.style.display = isFs ? "" : "none";
+    btn.title = isFs
+      ? "Exit Full Screen / फुल स्क्रीन बंद करें (Esc)"
+      : "Enter Full Screen / फुल स्क्रीन चालू करें";
+  });
+
+  // Practice Config Card segment reflects live fullscreen state
+  const pracFsSeg = el("pracFsSeg");
+  if (pracFsSeg) {
+    pracFsSeg.querySelectorAll("button").forEach(b => {
+      b.classList.toggle("active", isFs ? (b.dataset.fs === "on") : (b.dataset.fs === "off"));
+    });
+  }
+
+  // Setup Page segment reflects saved auto-fullscreen preference
+  const fsSeg = el("fsSeg");
+  if (fsSeg) {
+    fsSeg.querySelectorAll("button").forEach(b => {
+      b.classList.toggle("active", fsAutoStart ? (b.dataset.fs === "on") : (b.dataset.fs === "off"));
+    });
+  }
+}
+
+function setFullscreenAutoStart(enabled, save = true) {
+  fsAutoStart = Boolean(enabled);
+  if (save) {
+    try {
+      localStorage.setItem("tg-fullscreen-auto", fsAutoStart ? "on" : "off");
+    } catch (e) {}
+  }
+  updateFullscreenUI();
+}
+
+function setTypingFullscreen(enabled, options = {}) {
+  const next = Boolean(enabled);
+  if (next && !isTypingViewActive()) {
+    updateFullscreenUI();
+    return;
+  }
+
+  const changed = (typingFullscreen !== next);
+  typingFullscreen = next;
+  document.body.classList.toggle("typing-fullscreen", next);
+
+  if (next) {
+    window.scrollTo(0, 0);
+    if (!options.skipNative && !getNativeFullscreenElement()) {
+      requestNativeFullscreen();
+    }
+    if (changed && !options.silent) {
+      showFsToast("⛶ Full Screen Mode · बाहर निकलने के लिए Esc दबाएं");
+    }
+  } else {
+    nativeFullscreenEntered = false;
+    if (!options.skipNative && getNativeFullscreenElement()) {
+      exitNativeFullscreen();
+    }
+  }
+
+  updateFullscreenUI();
+
+  if (!options.skipFocus) {
+    const practiceView = el("viewPractice");
+    const activeInput = (practiceView && practiceView.style.display !== "none")
+      ? el("pracInput")
+      : el("input");
+    if (activeInput && !activeInput.disabled && isTypingViewActive()) {
+      activeInput.focus();
+    }
+  }
+}
+
+function toggleTypingFullscreen() {
+  setTypingFullscreen(!typingFullscreen);
+}
+
+// Expose globally for practice.js
+window.setTypingFullscreen = setTypingFullscreen;
+window.toggleTypingFullscreen = toggleTypingFullscreen;
+window.updateFullscreenUI = updateFullscreenUI;
+window.setFullscreenAutoStart = setFullscreenAutoStart;
+Object.defineProperty(window, "typingFullscreen", {
+  get() { return typingFullscreen; },
+  configurable: true
+});
+Object.defineProperty(window, "fsAutoStart", {
+  get() { return fsAutoStart; },
+  set(v) { setFullscreenAutoStart(v); },
+  configurable: true
+});
+
+// Wire Full Screen buttons (Setup, Test Topbar, Test Pill, Practice Topbar, Practice Config, Practice Pill)
+document.querySelectorAll("#fsSeg button").forEach(b => {
+  b.addEventListener("click", () => {
+    setFullscreenAutoStart(b.dataset.fs === "on");
+  });
+});
+
+document.querySelectorAll("#pracFsSeg button").forEach(b => {
+  b.addEventListener("click", () => {
+    setTypingFullscreen(b.dataset.fs === "on");
+  });
+});
+
+["fullscreenBtn", "testFullscreenToggleBtn", "pracFullscreenBtn", "pracFullscreenToggleBtn"].forEach(id => {
+  const btn = el(id);
+  if (btn) {
+    btn.addEventListener("click", () => toggleTypingFullscreen());
+  }
+});
+
+// Sync state when browser enters/exits native fullscreen (e.g., pressing Esc)
+function handleNativeFullscreenChange() {
+  const fsEl = getNativeFullscreenElement();
+  if (fsEl) {
+    nativeFullscreenEntered = true;
+    if (isTypingViewActive() && !typingFullscreen) {
+      typingFullscreen = true;
+      document.body.classList.add("typing-fullscreen");
+      updateFullscreenUI();
+    }
+  } else {
+    if (nativeFullscreenEntered && typingFullscreen) {
+      setTypingFullscreen(false, { skipNative: true });
+    }
+    nativeFullscreenEntered = false;
+  }
+}
+document.addEventListener("fullscreenchange", handleNativeFullscreenChange);
+document.addEventListener("webkitfullscreenchange", handleNativeFullscreenChange);
 
 /* ── Typing Box Visibility (Show/Hide) ── */
 let typeBoxVisible = (localStorage.getItem("tg-typebox") !== "hidden"); // Default true (visible)
@@ -1666,17 +1889,6 @@ setupScaleControls("fontScaleSlider", "fontScaleDownBtn", "fontScaleUpBtn", "fon
 setupScaleControls("pracFontScaleSlider", "pracFontScaleDownBtn", "pracFontScaleUpBtn", "pracFontScaleBadge");
 setupScaleControls("pracFontScaleSlider2", "pracFontScaleDownBtn2", "pracFontScaleUpBtn2", "pracFontScaleBadge2");
 
-const pracFsBtn = el("pracFullscreenBtn");
-if (pracFsBtn) {
-  pracFsBtn.addEventListener("click", () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
-  });
-}
-
 applyFontSize(localStorage.getItem("tg-fontsize") || "16");
 
 const nameIn = el("nameIn");
@@ -1781,9 +1993,15 @@ function switchPage(page) {
     testView.classList.add("active");
     document.body.classList.add("in-test-view");
     reset();
-    inputEl.focus();
+    if (fsAutoStart) {
+      setTypingFullscreen(true);
+    } else {
+      updateFullscreenUI();
+      inputEl.focus();
+    }
   } else {
     clearInterval(timerId); timerId = null;
+    setTypingFullscreen(false, { skipFocus: true });
     testView.style.display = "none";
     testView.classList.remove("active");
     setupView.style.display = "block";
@@ -1830,6 +2048,15 @@ document.addEventListener("keydown", e => {
     const revOv = el("reviewOverlay");
     if (revOv && revOv.classList.contains("show")) {
       closeReviewModal();
+      return;
+    }
+    const repOv = el("reportOverlay");
+    if (repOv && repOv.classList.contains("show")) {
+      closeReportModal();
+      return;
+    }
+    if (typingFullscreen && !getNativeFullscreenElement()) {
+      setTypingFullscreen(false);
     }
   }
 });
@@ -1872,6 +2099,7 @@ if (typeof setPracticeHighlight === "function") {
 fillSelect();
 reset();
 updateTypeBoxUI();
+updateFullscreenUI();
 
 /* ── Mock Performance & Improvement Report Engine ── */
 const MOCK_HISTORY_KEY = "tg-mock-history";
